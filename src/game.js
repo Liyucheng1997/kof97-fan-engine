@@ -1,6 +1,6 @@
 // game.js —— 对局流程 / 碰撞仲裁 / 镜头 / 渲染管线
 import {
-  W, H, GROUND_Y, STAGE_W, MAX_HP, LV,
+  W, H, GROUND_Y, STAGE_W, MAX_HP, MAX_STOCK, LV,
   clamp, lerp, overlap, rnd, rndi, pick, toWorld,
 } from './core.js';
 import { Pad, BTN, keyPressed, keyHeld, endFrameGlobal } from './input.js';
@@ -49,7 +49,15 @@ export class Game {
     this.ai = null;
     this.sel = { cursor: [0, 1], locked: [false, false], t: 0, mode: 0 };
     this.slowmo = 0;
+    this.modeCount = 4;          // 3D 版开放第 5 种：三对三组队战
+    this.teams = null; this.teamIdx = [0, 0];
     this.ready = this.assets.load();
+  }
+
+  static MODES = ['cpu', 'cpu', 'vs', 'training', 'team'];
+  applyMode(i) {
+    this.mode = Game.MODES[i] || 'cpu';
+    this.aiLevel = i === 0 ? 2 : i === 1 ? 4 : 3;
   }
 
   // ═════════ 对局初始化 ═════════
@@ -64,6 +72,9 @@ export class Game {
     this.trainingIdle = 0;
     this.wins = [0, 0];
     this.round = 1;
+    // 组队战：所选角色打头阵，其余两人按名单顺序补位
+    this.teams = this.mode === 'team' ? [idA, idB].map(id => [id, ...ROSTER.filter(r => r !== id)]) : null;
+    this.teamIdx = [0, 0];
     this.stage = new Stage(this.stageChoice);
     this.startRound();
     this.audio.startBGM();
@@ -85,7 +96,8 @@ export class Game {
     this.camX = (STAGE_W - W) / 2;
     this.phase = 'roundstart';
     this.phaseT = 0;
-    this.setBanner(this.round >= 3 ? 'FINAL ROUND' : `ROUND ${this.round}`, null, 90);
+    if (this.teams) this.setBanner(this.teamIdx[0] === 2 && this.teamIdx[1] === 2 ? 'FINAL BATTLE' : `BATTLE ${this.round}`, `${a.char.name}  VS  ${b.char.name}`, 90);
+    else this.setBanner(this.round >= 3 ? 'FINAL ROUND' : `ROUND ${this.round}`, null, 90);
     this.audio.play('round');
   }
 
@@ -409,17 +421,50 @@ export class Game {
     this.audio.play('ko');
   }
 
-  afterRound() {
+  // 组队战：败者换下一名队员，胜者保留体力并按剩余时间回复；被淘汰一方的新队员 +1 气
+  afterTeamRound() {
     const [a, b] = this.fighters;
+    const timeUp = this.phase === 'timeover';
+    const lose = [a.hp <= 0 || (timeUp && a.hp <= b.hp), b.hp <= 0 || (timeUp && b.hp <= a.hp)];
+    for (let i = 0; i < 2; i++) if (lose[i]) this.teamIdx[i]++;
+    const out = this.teamIdx.map(n => n >= this.teams[0].length);
+    if (out[0] || out[1]) {
+      const wi = out[1] && !out[0] ? 0 : out[0] && !out[1] ? 1 : (a.hp >= b.hp ? 0 : 1);
+      this.wins = wi === 0 ? [2, 0] : [0, 2];
+      return this.finishMatch(wi);
+    }
+    const bonus = Math.round(this.timer / 60 * .25) + 8;
+    const carry = [a.hp, b.hp];
+    for (let i = 0; i < 2; i++) {
+      if (!lose[i]) continue;
+      const old = this.fighters[i];
+      const nf = new Fighter(this.teams[i][this.teamIdx[i]], i, this);
+      nf.power = old.power; nf.stock = Math.min(MAX_STOCK, old.stock + 1);
+      this.fighters[i] = nf;
+      if (i === 1 && this.ai) this.ai = new AI(nf, this.pads[1], this.aiLevel);
+    }
+    const [na, nb] = this.fighters;
+    nb.paletteName = na.charId === nb.charId ? nb.char.palette2 : nb.char.palette;
+    na.paletteName = na.char.palette;
+    this.round++;
+    this.startRound();
+    for (let i = 0; i < 2; i++) if (!lose[i]) this.fighters[i].hp = Math.min(MAX_HP, carry[i] + bonus);
+  }
+
+  finishMatch(wi) {
+    this.phase = 'matchover'; this.phaseT = 0;
+    this.setBanner(this.mode === 'vs' ? `${wi === 0 ? '1P' : '2P'} WINS` : (wi === 0 ? 'YOU WIN' : 'YOU LOSE'),
+                   this.fighters[wi].char.quote, 240);
+    this.fighters[wi].setState('idle');
+    this.fighters[wi].anim = { loop: false, keys: [[0, 'idle'], [10, 'taunt'], [24, 'win'], [200, 'win']] };
+    this.fighters[wi].aframe = 0;
+    this.audio.stopBGM();
+  }
+
+  afterRound() {
+    if (this.teams) return this.afterTeamRound();
     if (this.wins[0] >= 2 || this.wins[1] >= 2) {
-      const wi = this.wins[0] >= 2 ? 0 : 1;
-      this.phase = 'matchover'; this.phaseT = 0;
-      this.setBanner(this.mode === 'vs' ? `${wi === 0 ? '1P' : '2P'} WINS` : (wi === 0 ? 'YOU WIN' : 'YOU LOSE'),
-                     this.fighters[wi].char.quote, 240);
-      this.fighters[wi].setState('idle');
-      this.fighters[wi].anim = { loop: false, keys: [[0, 'idle'], [10, 'taunt'], [24, 'win'], [200, 'win']] };
-      this.fighters[wi].aframe = 0;
-      this.audio.stopBGM();
+      this.finishMatch(this.wins[0] >= 2 ? 0 : 1);
     } else {
       this.round++;
       this.startRound();
@@ -450,7 +495,7 @@ export class Game {
     const OK = keyPressed('KeyJ') || keyPressed('Enter') || keyPressed('Space') || keyPressed('Numpad1');
     const CANCEL = keyPressed('KeyU') || keyPressed('Escape');
 
-    if (U || Dn) { s.mode = (s.mode + (U ? -1 : 1) + 4) % 4; this.audio.play('cursor'); }
+    if (U || Dn) { s.mode = (s.mode + (U ? -1 : 1) + this.modeCount) % this.modeCount; this.audio.play('cursor'); }
     if (!s.locked[0]) {
       if (L) { s.cursor[0] = (s.cursor[0] + ROSTER.length - 1) % ROSTER.length; this.audio.play('cursor'); }
       if (R) { s.cursor[0] = (s.cursor[0] + 1) % ROSTER.length; this.audio.play('cursor'); }
@@ -462,8 +507,7 @@ export class Game {
       if (OK) {
         s.locked[1] = true;
         this.audio.play('select');
-        this.mode = ['cpu', 'cpu', 'vs', 'training'][s.mode];
-        this.aiLevel = s.mode === 0 ? 2 : (s.mode === 1 ? 4 : 3);
+        this.applyMode(s.mode);
         this.startMatch(ROSTER[s.cursor[0]], ROSTER[s.cursor[1]]);
       }
     }

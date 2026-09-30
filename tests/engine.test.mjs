@@ -34,6 +34,37 @@ test('paused matches freeze; round reset clears freeze and stale input',()=>{
  g.paused=false;g.update();assert.equal(g.timer,99*60-1);
  g.freeze=23;g.slowmo=90;g.pads[0].hist=[{d:6}];g.startRound();assert.equal(g.freeze,0);assert.equal(g.slowmo,0);assert.equal(g.pads[0].hist.length,0);
 });
+test('team battle swaps in the next member, keeps winner hp and ends after three KOs',()=>{
+ const g=new Game({});g.applyMode(4);g.startMatch('kyo','iori');g.phase='fight';g.banner=null;
+ assert.deepEqual(g.teams,[['kyo','iori','terry'],['iori','kyo','terry']]);
+ const a=g.fighters[0];
+ const koSide1=()=>{const idx=g.teamIdx[1];a.hp=50;g.onKO(g.fighters[1],a,{});for(let i=0;i<1500&&g.teamIdx[1]===idx;i++)g.update();};
+ koSide1();
+ assert.equal(g.teamIdx[1],1);assert.equal(g.fighters[0],a);assert.equal(g.fighters[1].charId,'kyo');
+ assert.equal(g.fighters[1].paletteName,CHARACTERS.kyo.palette2,'mirror match uses the alternate palette');
+ assert.ok(a.hp>50&&a.hp<=MAX_HP,'winner keeps hp plus a time bonus');
+ assert.ok(g.fighters[1].stock>=1,'incoming member gets a bonus stock');
+ for(let i=0;i<200&&g.phase!=='fight';i++)g.update();
+ koSide1();
+ for(let i=0;i<200&&g.phase!=='fight';i++)g.update();
+ koSide1();
+ assert.equal(g.phase,'matchover');assert.deepEqual(g.wins,[2,0]);
+});
+test('3D eased animation sampler stays finite and continuous for every move',async()=>{
+ const {sampleEased,newPose,JOINTS}=await import('../src/3d/anim.js');
+ const {ANIM}=await import('../src/pose.js');
+ const anims=[...Object.values(ANIM)];
+ for(const c of Object.values(CHARACTERS))for(const m of [...Object.values(c.normals),...Object.values(c.specials)])if(m.anim)anims.push(m.anim);
+ const a=newPose(),b=newPose();
+ for(const an of anims){
+  sampleEased(an,0,a);
+  for(let f=.25;f<=an.keys[an.keys.length-1][0]+2;f+=.25){
+   sampleEased(an,f,b);
+   for(const k of JOINTS){assert.ok(Number.isFinite(b[k][0])&&Number.isFinite(b[k][1]));assert.ok(Math.hypot(b[k][0]-a[k][0],b[k][1]-a[k][1])<14,`jump in ${k}`);}
+   for(const k of JOINTS){a[k][0]=b[k][0];a[k][1]=b[k][1];}
+  }
+ }
+});
 test('all character pairs run 600 combat frames without invalid state',()=>{
  for(const a of Object.keys(CHARACTERS))for(const b of Object.keys(CHARACTERS)){
   const g=new Game({});g.startMatch(a,b);

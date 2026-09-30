@@ -1,0 +1,11 @@
+/* 3D 版覆盖样式 */
+#wrap{margin:0 auto;aspect-ratio:16/9;display:block;overflow:hidden;min-height:0}
+#wrap canvas.gl,#wrap #screen{position:absolute;inset:0;width:100%!important;height:100%!important;image-rendering:auto}
+#wrap #screen{z-index:2;pointer-events:none}
+#wrap:fullscreen{width:100vw!important;height:100vh!important;border:0}
+#pauseOverlay{z-index:3}
+.fighter-card canvas,.stage-card canvas{image-rendering:auto}
+.fighter-card canvas{background:radial-gradient(circle at 50% 38%,#3a3f4c,#15171c 70%)}
+.edition b{color:#7dffb2}
+.mode-3d{display:inline-block;margin-left:10px;padding:2px 8px;border:1px solid var(--accent);color:var(--accent);font-size:10px;letter-spacing:2px;vertical-align:middle}
+.classic-link{color:#8d949c;font-size:11px;margin-left:12px}
